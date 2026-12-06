@@ -17,7 +17,11 @@
       <td>{{ r.folded_pitch if r.folded_pitch is not none else '—' }}</td>
       <td><span class="tag {{ r.status }}">
         {{ '合并' if r.status == 'merged' else '冲突·保留现值' }}</span></td>
-      <td>{{ r.reason }}</td>
+      <td>{{ r.reason }}
+        {% if r.status == 'conflict' and '无法判清' in (r.reason or '') %}
+        <br><span class="muted">（旧版分谱缺少事件序号，已按保守规则保留现值并在此注明）</span>
+        {% endif %}
+      </td>
     </tr>
     {% endfor %}
   </table>

@@ -1,4 +1,8 @@
-"""命令行演示：通过运行中的网页 API 走完「发谱 → 跨调勘误 → 冲突保留」全流程。
+"""命令行演示：通过运行中的网页 API 走完发谱、改音与批量勘误全流程。
+
+覆盖：
+  ① 跨调合并；② 发谱后改音冲突（含同毫秒、改回原音）；③ 折回不一致冲突；
+  ④ 多版任一版发谱后改过 → 整音保留现值，同批他音照常。
 
 用法：
   1. 先启动服务： SCORE_DB=./data/demo.db python wsgi.py
@@ -40,6 +44,7 @@ def main():
         {"note_no": 2, "real_pitch": 62},   # D4
         {"note_no": 3, "real_pitch": 64},   # E4
         {"note_no": 4, "real_pitch": 65},   # F4
+        {"note_no": 5, "real_pitch": 67},   # G4
     ])
     show("当前总谱", call("GET", "/api/notes"))
 
@@ -59,24 +64,44 @@ def main():
     ])
     show("批次结果（全部合并）", ok)
 
-    print("\n④ 制造冲突：发谱后直接改总谱音符3（64→80），再提交针对音符3的勘误")
+    print("\n④ 发谱后改总谱音符3（64→80），再提交针对音符3的勘误 → 冲突保留现值")
     call("POST", "/api/notes", {"note_no": 3, "real_pitch": 80})
     bad = call("POST", "/api/errata", [
         {"version": 1, "note_no": 3, "new_notated_pitch": 70},  # 折回68，但音3已动过
         {"version": 1, "note_no": 4, "new_notated_pitch": 68},  # 折回66，音4没动，正常合并
     ])
-    show("批次结果（1 冲突保留现值 + 1 合并）", bad)
+    show("批次结果（1 冲突保留现值 + 1 合并，同批他音不受影响）", bad)
 
-    print("\n⑤ 折回不一致的冲突：同一音符1，两谱改法折回不同")
+    print("\n⑤ 发谱后把音符5改走又改回原音（67→71→67），即使现值=原音也必须报冲突")
+    call("POST", "/api/notes", {"note_no": 5, "real_pitch": 71})
+    call("POST", "/api/notes", {"note_no": 5, "real_pitch": 67})
+    revert = call("POST", "/api/errata", [
+        {"version": 1, "note_no": 5, "new_notated_pitch": 70},  # 折回68
+    ])
+    show("批次结果（改回原音仍冲突，保留现值 67）", revert)
+
+    print("\n⑥ 折回不一致的冲突：同一音符1，两谱改法折回不同")
     clash = call("POST", "/api/errata", [
         {"version": 1, "note_no": 1, "new_notated_pitch": 69},  # 折回 67
         {"version": 2, "note_no": 1, "new_notated_pitch": 63},  # 折回 68
     ])
     show("批次结果（全部冲突，音符1 保留现值 60）", clash)
 
+    print("\n⑦ 多版联合判定：再发一版新谱，构造只在新版发出后改过的音")
+    call("POST", "/api/notes", {"note_no": 6, "real_pitch": 60})
+    v3 = call("POST", "/api/issues", {"label": "C调总谱", "shift": 0})  # 版3
+    call("POST", "/api/notes", {"note_no": 6, "real_pitch": 63})        # 版3发出后改音6
+    multi = call("POST", "/api/errata", [
+        {"version": 3, "note_no": 6, "new_notated_pitch": 67},  # 折回67，但版3后已动
+        {"version": 1, "note_no": 1, "new_notated_pitch": 62},  # 音1折回60=现值，干净
+    ])
+    show("批次结果（音6 冲突保留 63；音1 与现值一致记合并）", multi)
+
     final = call("GET", "/api/notes")
-    show("最终总谱（音1=60 保留，音2=70 合并，音3=80 保留，音4=66 合并）", final)
-    print("\n网页查看： http://127.0.0.1:8000/ （旧版分谱 /parts/1、/parts/2 仍为发谱原样）")
+    show("最终总谱", final)
+    print("\n网页查看： http://127.0.0.1:8000/")
+    print("旧版分谱 /parts/1、/parts/2 仍为发谱原样；各批次结果在首页「批量勘误」表内点详情。")
+    print("说明：同毫秒的发谱/改音由全局事件序号定先后，不再依赖毫秒时间戳比较。")
 
 
 if __name__ == "__main__":

@@ -61,6 +61,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 rows = [[int(request.form["note_no"]),
                          int(request.form["real_pitch"])]]
             changed = 0
+            services.begin_write(db)
             for note_no, pitch in rows:
                 if not 0 <= pitch <= 127:
                     raise services.ValidationError(f"音符 {note_no} 的实音 {pitch} 超出 0-127")
@@ -86,6 +87,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 shift = abs(shift)
             if not services.list_notes(db):
                 raise services.ValidationError("总谱还没有任何音符，无法发谱")
+            services.begin_write(db)
             version = services.issue_part(db, label, shift)
             db.commit()
             flash(f"已发出第 {version} 版分谱《{label}》，半音差 shift={shift}", "ok")
@@ -146,13 +148,19 @@ def create_app(test_config: dict | None = None) -> Flask:
         payload = request.get_json(force=True)
         items = payload if isinstance(payload, list) else [payload]
         changed = 0
-        for it in items:
-            note_no, pitch = int(it["note_no"]), int(it["real_pitch"])
-            if not 0 <= pitch <= 127:
-                return jsonify({"error": f"pitch {pitch} out of range"}), 400
-            if services.upsert_note(db, note_no, pitch):
-                changed += 1
-        db.commit()
+        services.begin_write(db)
+        try:
+            for it in items:
+                note_no, pitch = int(it["note_no"]), int(it["real_pitch"])
+                if not 0 <= pitch <= 127:
+                    db.rollback()
+                    return jsonify({"error": f"pitch {pitch} out of range"}), 400
+                if services.upsert_note(db, note_no, pitch):
+                    changed += 1
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         return jsonify({"saved": len(items), "changed": changed})
 
     @app.post("/api/issues")
@@ -160,6 +168,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         db = get_db()
         data = request.get_json(force=True)
         shift = int(data["shift"])
+        services.begin_write(db)
         version = services.issue_part(
             db, str(data.get("label") or "未命名分谱"), shift
         )
